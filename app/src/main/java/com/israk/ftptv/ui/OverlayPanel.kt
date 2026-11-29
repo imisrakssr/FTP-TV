@@ -104,8 +104,8 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
                     when (code) {
                         KeyEvent.KEYCODE_DPAD_RIGHT -> { if (e.key != NUMBER_KEY) openCategory(e.key); true }
                         KeyEvent.KEYCODE_DPAD_LEFT -> true
-                        KeyEvent.KEYCODE_DPAD_UP -> cats.getChildAdapterPosition(v) == 0
-                        KeyEvent.KEYCODE_DPAD_DOWN -> cats.getChildAdapterPosition(v) == catAdapter.itemCount - 1
+                        KeyEvent.KEYCODE_DPAD_UP -> { val p = cats.getChildAdapterPosition(v); if (p > 0) moveFocus(cats, p - 1); true }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> { val p = cats.getChildAdapterPosition(v); if (p >= 0 && p < catAdapter.itemCount - 1) moveFocus(cats, p + 1); true }
                         else -> false
                     }
                 }
@@ -174,8 +174,10 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
             if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
             val p = list.getChildAdapterPosition(v)
             when (code) {
-                KeyEvent.KEYCODE_DPAD_UP -> p <= 0 // stay on the first channel
-                KeyEvent.KEYCODE_DPAD_DOWN -> p >= chAdapter.itemCount - 1
+                // moved by hand: when ▼ is held, the next row may not exist yet and Android's own focus
+                // search then jumps out of the list (to the categories). First / last row stay put.
+                KeyEvent.KEYCODE_DPAD_UP -> { if (p > 0) moveFocus(list, p - 1); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (p >= 0 && p < chAdapter.itemCount - 1) moveFocus(list, p + 1); true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> true
                 KeyEvent.KEYCODE_DPAD_LEFT -> { focusCategory(); true }
                 else -> false
@@ -260,6 +262,13 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
             (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(0, 0)
             list.post { list.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
         }
+    }
+
+    private fun moveFocus(rv: RecyclerView, target: Int) {
+        val vh = rv.findViewHolderForAdapterPosition(target)
+        if (vh != null) { vh.itemView.requestFocus(); return }
+        rv.scrollToPosition(target)
+        rv.post { rv.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus() }
     }
 
     private fun focusCategory() {

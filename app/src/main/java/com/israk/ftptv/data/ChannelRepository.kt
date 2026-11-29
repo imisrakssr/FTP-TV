@@ -133,12 +133,9 @@ class ChannelRepository(private val app: FtpTvApp) {
         app.prefs.saveSourceScores(scores)
     }
 
-    /** All streams of a channel, best first (a server the user pinned for this channel goes first). */
-    fun ordered(ch: Channel): List<StreamRef> {
-        val pin = app.prefs.pinnedSource(ch.id)
-        return ch.streams.withIndex().sortedWith(compareBy<IndexedValue<StreamRef>>({ if (pin != null && keyOf(it.value) == pin) 0 else 1 }, { score(it.value.sourceId) }, { it.index }))
-            .map { it.value }
-    }
+    /** All streams of a channel, best first. Always automatic: a server picked by hand counts for that one play only. */
+    fun ordered(ch: Channel): List<StreamRef> =
+        ch.streams.withIndex().sortedWith(compareBy<IndexedValue<StreamRef>>({ score(it.value.sourceId) }, { it.index })).map { it.value }
 
     fun keyOf(r: StreamRef) = r.sourceId + "|" + r.key
 

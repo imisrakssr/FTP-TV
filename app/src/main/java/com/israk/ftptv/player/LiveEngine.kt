@@ -114,7 +114,8 @@ class LiveEngine(context: Context, private val scope: CoroutineScope, private va
         })
     }
 
-    fun play(ch: Channel) {
+    /** [preferred]: a server picked by hand for this play only (not remembered). */
+    fun play(ch: Channel, preferred: StreamRef? = null) {
         job?.cancel()
         stopWatchdog()
         channel = ch
@@ -125,9 +126,8 @@ class LiveEngine(context: Context, private val scope: CoroutineScope, private va
         player.stop()
         player.clearMediaItems()
         listener.onState(State.Connecting(ch, null, 0, order.size))
-        // a server the user picked for this channel is used straight away (no race); if it fails, the race takes over
-        val pin = app.prefs.pinnedSource(ch.id)
-        val pinned = order.firstOrNull { repo.keyOf(it) == pin }
+        // a server the user just picked is used straight away (no race); if it fails, the race takes over
+        val pinned = preferred?.let { p -> order.firstOrNull { repo.keyOf(it) == repo.keyOf(p) } }
         if (pinned != null) {
             listener.onState(State.Connecting(ch, repo.sourceTitle(pinned.sourceId), order.indexOf(pinned) + 1, order.size))
             job = scope.launch {
@@ -140,7 +140,6 @@ class LiveEngine(context: Context, private val scope: CoroutineScope, private va
     /** Manual pick from the server menu; also remembered for this channel. */
     fun useServer(ref: StreamRef) {
         val ch = channel ?: return
-        app.prefs.setPinnedSource(ch.id, repo.keyOf(ref))
         job?.cancel()
         tried.clear()
         order = repo.ordered(ch)
@@ -207,8 +206,6 @@ class LiveEngine(context: Context, private val scope: CoroutineScope, private va
             Log.w(TAG, "SKIP|${channel?.number}|${channel?.name}|${repo.sourceTitle(ref.sourceId)}|$why")
             tried += repo.keyOf(ref)
             repo.noteSpeed(ref.sourceId, 0, false)
-            // a pinned server that keeps failing shouldn't trap the channel
-            channel?.let { ch -> if (app.prefs.pinnedSource(ch.id) == repo.keyOf(ref)) app.prefs.setPinnedSource(ch.id, null) }
         }
         active = null
         player.stop()

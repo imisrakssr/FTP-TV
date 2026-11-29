@@ -191,11 +191,11 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         overlay.refresh()
     }
 
-    private fun playChannel(ch: Channel) {
+    private fun playChannel(ch: Channel, server: com.israk.ftptv.data.StreamRef? = null) {
         if (current != null && current?.id != ch.id) previousChannel = current?.id
         current = ch
         prefs.lastChannel = ch.id
-        engine.play(ch)
+        engine.play(ch, server)
         showBanner(ch, "Connecting…", hideAfter = 0)
     }
 
@@ -490,22 +490,20 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         if (current?.id == ch.id && banner.visibility == View.VISIBLE) bannerName.text = (if (prefs.isFavorite(ch.id)) "★ " else "") + ch.name
     }
 
-    /** Hold OK on a channel in the list: choose which server plays it (works for any channel, not only the current one). */
+    /** Hold OK on a channel in the list: play it from a server of your choice, this time only (next time it's automatic again). */
     override fun onServerMenu(ch: Channel) {
         val order = app.repo.ordered(ch)
         if (order.isEmpty()) return
         val playing = if (ch.id == current?.id) engine.active else null
-        val pin = prefs.pinnedSource(ch.id)
-        val names = listOf("⚡ Automatic (fastest)" + if (pin == null) "   ✓" else "") + order.mapIndexed { i, r ->
-            "${i + 1}. " + app.repo.sourceTitle(r.sourceId) + (if (r == playing) "   ▶ playing" else "") +
-                (if (pin == app.repo.keyOf(r)) "   📌" else "")
+        val names = listOf("⚡ Automatic (fastest)") + order.mapIndexed { i, r ->
+            "${i + 1}. " + app.repo.sourceTitle(r.sourceId) + (if (r == playing) "   ▶ playing" else "")
         }
         choose("${ch.number}  ${ch.name} — server", names) { i ->
             overlay.hide()
-            if (i == 0) prefs.setPinnedSource(ch.id, null) else prefs.setPinnedSource(ch.id, app.repo.keyOf(order[i - 1]))
+            val pick = if (i == 0) null else order[i - 1]
             if (ch.id == current?.id) {
-                if (i == 0) engine.retry() else engine.useServer(order[i - 1])
-            } else playChannel(ch)
+                if (pick == null) engine.retry() else engine.useServer(pick)
+            } else playChannel(ch, pick)
         }
     }
 
