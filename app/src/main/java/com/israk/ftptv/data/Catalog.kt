@@ -95,18 +95,19 @@ object Catalog {
 
         // ── English entertainment ──
         c("axn", "AXN", Region.ENGLISH, ENT),
-        c("zeecafe", "Zee Cafe", Region.ENGLISH, ENT),
 
         // ── Movies ──
         c("jalshamovies", "Jalsha Movies", Region.KOLKATA, MOV, "Jalsha-Movies"),
         c("zeebanglacinema", "Zee Bangla Cinema", Region.KOLKATA, MOV),
         c("colorsbanglacinema", "Colors Bangla Cinema", Region.KOLKATA, MOV),
-        c("stargold", "Star Gold", Region.HINDI, MOV, "Star-Gold"),
+        c("stargold", "Star Gold HD", Region.HINDI, MOV, "Star Gold", "Star-Gold"),
+        c("stargoldsd", "Star Gold", Region.HINDI, MOV), // 172.16.60.2's feed, kept apart (see Overrides)
         c("stargold2", "Star Gold 2", Region.HINDI, MOV, "STAR-GOLD2-HD", "Star Gold2"),
         c("stargoldselect", "Star Gold Select", Region.HINDI, MOV, "Star Gold Sel", "STAR-GOLD-SEL-HD"),
-        c("zeecinema", "Zee Cinema", Region.HINDI, MOV, "Zee-Cinema"),
-        c("sonymax", "Sony Max", Region.HINDI, MOV, "Max 1", "Sony Max 1"),
-        c("sonymax2", "Sony Max 2", Region.HINDI, MOV, "Max 2"),
+        c("zeecinema", "Zee Cinema HD", Region.HINDI, MOV, "Zee Cinema", "Zee-Cinema"),
+        c("zeecinema2", "Zee Cinema HD (Feed 2)", Region.HINDI, MOV), // Red Force / Appolo / 10.99 feed (see Overrides)
+        c("sonymax", "Sony Max HD", Region.HINDI, MOV, "Sony Max", "Sony Max 1"),
+        c("sonymaxsd", "Sony Max", Region.HINDI, MOV), // Famelack's feed (see Overrides)
         c("colorscineplex", "Colors Cineplex", Region.HINDI, MOV, "ColorCineplex", "Colors Cineplex HD"),
         c("andpictures", "&Pictures", Region.HINDI, MOV, "And Pictures", "And Picture", "And Picturs", "Ant Picturs", "&Picture"),
         c("starmovies", "Star Movies", Region.ENGLISH, MOV, "Star-Movie", "Star Movie", "STARMovies", "Star-Movies"),
@@ -115,8 +116,6 @@ object Catalog {
         c("moviesnow", "Movies Now", Region.ENGLISH, MOV),
         c("mnplus", "MN+", Region.ENGLISH, MOV, "MN Plus", "MNPlus"),
         c("mnx", "MNX", Region.ENGLISH, MOV),
-        c("andprive", "&Prive", Region.ENGLISH, MOV, "And Prive"),
-        c("andflix", "&flix", Region.ENGLISH, MOV, "And Flix"),
         c("romedynow", "Romedy Now", Region.ENGLISH, MOV),
 
         // ── Music ──
@@ -128,8 +127,12 @@ object Catalog {
         c("musicindia", "Music India", Region.HINDI, MUS),
 
         // ── Sports ──
-        c("tsports", "T Sports", Region.BD, SPT, "T-Sports", "Tsports", "Tspots", "Tspots 1", "Tspots 2", "Tspots 3", "Tspots 4", "Tspots 5", "Tspots 6", "T Sports Bangladesh"),
-        c("tsports2", "T Sports 2", Region.BD, SPT, "T Sports HD 2", "T-Sports 2"),
+        // T Sports 2 and Unite8 Sports are the same feed on other servers: they're backups here
+        c("tsports", "T Sports", Region.BD, SPT, "T-Sports", "Tsports", "Tspots", "Tspots 1", "Tspots 2", "Tspots 3", "Tspots 4", "Tspots 5", "Tspots 6", "T Sports Bangladesh",
+            "T Sports 2", "T Sports HD 2", "T-Sports 2", "Unite8 Sports", "Unite8 Sports 1", "Unite 8", "Unite8"),
+        // these servers label two sports feeds "Zee Cafe" and "&flix" (checked by Israk, Nov 2026)
+        c("unites1", "Unites Sports 1", Region.INTL, SPT, "Zee Cafe"),
+        c("unites2", "Unites Sports 2", Region.INTL, SPT, "&flix", "And Flix", "Sony Max 2", "Max 2"),
         c("starsports1", "Star Sports 1", Region.INTL, SPT, "Star-sports1", "Star Sports", "StarSports1"),
         c("starsports2", "Star Sports 2", Region.INTL, SPT, "Star-Sports2", "StarSports2"),
         c("starsports3", "Star Sports 3", Region.INTL, SPT, "StarSports 3", "Star-Sports 3"),
@@ -144,7 +147,6 @@ object Catalog {
         c("asports", "A Sports", Region.PAKISTAN, SPT, "Asports", "A-Sports"),
         c("willow", "Willow", Region.INTL, SPT, "Willow Sports", "Willow Cricket"),
         c("fastsports", "Fast Sports", Region.INTL, SPT),
-        c("unite8", "Unite8 Sports", Region.INTL, SPT, "Unite8 Sports 1", "Unite 8"),
         c("tntsports1", "TNT Sports 1", Region.INTL, SPT),
         c("tntsports2", "TNT Sports 2", Region.INTL, SPT),
         c("tntsports3", "TNT Sports 3", Region.INTL, SPT),
@@ -156,7 +158,9 @@ object Catalog {
 
         // ── Kids ──
         c("duronto", "Duronto TV", Region.BD, KID, "Duranta TV", "Duronto"),
-        c("cartoonnetwork", "Cartoon Network", Region.INTL, KID, "Carton Network", "CartoonNetwork", "CN"),
+        c("cartoonnetwork", "Cartoon Network HD+", Region.INTL, KID, "Cartoon Network", "Carton Network", "CartoonNetwork", "CN"),
+        c("cnsd", "Cartoon Network SD", Region.INTL, KID), // Funtime's feed (see Overrides)
+        c("cnpk", "Cartoon Network Pakistan", Region.PAKISTAN, KID, "CN PK"), // Famelack's feed
         c("pogo", "Pogo", Region.INTL, KID),
         c("nick", "Nick", Region.INTL, KID, "Nickelodeon"),
         c("nickjr", "Nick Jr", Region.INTL, KID, "Nick Junior"),
@@ -165,6 +169,7 @@ object Catalog {
         c("superhungama", "Super Hungama", Region.INTL, KID),
         c("sonyyay", "Sony Yay", Region.INTL, KID, "Sony Yay!"),
         c("disney", "Disney Channel", Region.INTL, KID, "Disney", "Disney Kids"),
+        c("disneysd", "Disney Channel SD", Region.INTL, KID), // Funtime's feed (see Overrides)
         c("disneyjr", "Disney Junior", Region.INTL, KID, "Disney Juniar", "Disney-junior", "Disney Jr"),
         c("balbharat", "ETV Bal Bharat", Region.INTL, KID, "Bal Bharat"),
 
@@ -176,7 +181,7 @@ object Catalog {
         c("history", "History TV18", Region.INTL, DOC, "History TV 18", "History TV", "History"),
         c("sonybbcearth", "Sony BBC Earth", Region.INTL, DOC),
         c("bbcearth", "BBC Earth", Region.INTL, DOC, "BBCEarth"),
-        c("andxplor", "&Xplor", Region.INTL, DOC, "And Xplor", "And Xplore", "Xplor"),
+        c("andxplor", "&Xplor", Region.INTL, MOV, "And Xplor", "And Xplore", "Xplor"), // plays films on these servers
         c("lovenature", "Love Nature", Region.INTL, DOC),
 
         // ── Islamic ──
@@ -191,6 +196,8 @@ object Catalog {
             for (ch in all) for (a in ch.aliases) for (k in variants(a)) putIfAbsent(k, ch)
         }
     }
+
+    val byId: Map<String, CatalogChannel> by lazy { all.associateBy { it.id } }
 
     fun match(rawName: String): CatalogChannel? {
         for (k in variants(rawName)) byKey[k]?.let { return it }

@@ -92,7 +92,7 @@ class ChannelRepository(private val app: FtpTvApp) {
             val usedKeys = HashSet<String>()
             var count = 0
             for (s in list) {
-                val ch = Catalog.match(s.name) ?: continue
+                val ch = Overrides.resolve(cfg.id, s.name, Catalog.match(s.name)) ?: continue
                 if (!usedKeys.add(s.ref.key)) continue
                 val refs = merged.getOrPut(ch.id) { ArrayList() }
                 if (refs.none { it.sourceId == s.ref.sourceId && it.key == s.ref.key }) { refs += s.ref; count++ }

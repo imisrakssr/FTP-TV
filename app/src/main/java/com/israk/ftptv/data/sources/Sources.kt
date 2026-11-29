@@ -170,8 +170,9 @@ class FlussonicPortalSource(override val config: SourceConfig) : Source {
             val id = m.groupValues[1]
             val attrs = m.groupValues[2]
             val img = srcRe.find(attrs)?.groupValues?.get(1)
-            val name = altRe.find(attrs)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
-                ?: img?.let { Catalog.nameFromFile(it) } ?: return@mapNotNull null
+            // the picture file names are right; the alt texts were copy-pasted (Discovery's says Star Movies, Nat Geo's says Sony Pix)
+            val name = img?.let { Catalog.nameFromFile(it) }?.takeIf { it.isNotBlank() }
+                ?: altRe.find(attrs)?.groupValues?.get(1)?.trim() ?: return@mapNotNull null
             RawStream(name, StreamRef(config.id, id, null, name), img?.let { Net.absolute(b, it.replace(" ", "%20")) })
         }.toList()
     }
