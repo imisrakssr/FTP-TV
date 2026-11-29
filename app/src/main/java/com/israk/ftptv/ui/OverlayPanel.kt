@@ -203,7 +203,11 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
         pendingKey = null
         removeCallbacks(switchList)
         catAdapter.submit(entries())
-        showList(host.currentList(), keepFocus = false)
+        // open on the list the user is watching from; if the playing channel isn't in it (e.g. reached by number), on All
+        val cur = host.currentChannel()
+        var key = host.currentList()
+        if (cur != null && Lists.channels(key, host.channels(), app.prefs.favorites.value).none { it.id == cur.id }) key = "all"
+        showList(key, keepFocus = false)
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
         visibility = VISIBLE
         alpha = 0f
@@ -260,7 +264,7 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
             list.stopScroll()
             chAdapter.submit(chs)
             val idx = chs.indexOfFirst { it.id == host.currentChannel()?.id }
-            (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx.coerceAtLeast(0), list.height / 3)
+            (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx.coerceAtLeast(0), centreOffset())
         } else if (!keepFocus) chAdapter.notifyDataSetChanged()
     }
 
@@ -297,10 +301,29 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
             }
             return
         }
-        (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx, (list.height / 3).coerceAtLeast(context.dp(120)))
-        list.post {
-            list.findViewHolderForAdapterPosition(idx)?.itemView?.requestFocus() ?: list.requestFocus()
-            settling = false
+        focusRow(idx, attempts = 8)
+    }
+
+    /** Offset that puts a row in the middle of the list (works before the list has been measured, too). */
+    private fun centreOffset(): Int {
+        val h = if (list.height > 0) list.height else resources.displayMetrics.heightPixels - context.dp(110)
+        return ((h - context.dp(57)) / 2).coerceAtLeast(0)
+    }
+
+    /**
+     * Scroll the playing channel to the middle and give it the focus. Retried for a few frames: right after the panel
+     * becomes visible the row may not exist yet, and while it doesn't, Android hands the focus to the first category
+     * on its own (that used to switch the list to Favorites). Category focus is ignored until this is done.
+     */
+    private fun focusRow(idx: Int, attempts: Int) {
+        val vh = list.findViewHolderForAdapterPosition(idx)
+        if (vh != null && list.height > 0) {
+            vh.itemView.requestFocus()
+            postDelayed({ settling = false }, 250)
+            return
         }
+        (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx, centreOffset())
+        if (attempts <= 0) { list.requestFocus(); postDelayed({ settling = false }, 250); return }
+        list.postOnAnimation { focusRow(idx, attempts - 1) }
     }
 }
