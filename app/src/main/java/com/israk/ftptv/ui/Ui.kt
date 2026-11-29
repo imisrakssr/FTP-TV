@@ -98,6 +98,14 @@ class ListAdapter<T>(
 
     fun submit(list: List<T>) { items = list; notifyDataSetChanged() }
 
+    /** Same-length lists: rebind only the rows that changed, in place (no jump, focus stays put). */
+    fun submitChanged(list: List<T>, same: (T, T) -> Boolean) {
+        if (list.size != items.size) { submit(list); return }
+        val old = items
+        items = list
+        for (i in list.indices) if (!same(old[i], list[i])) notifyItemChanged(i)
+    }
+
     override fun getItemCount() = items.size
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = object : RecyclerView.ViewHolder(create(parent)) {}
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) = bind(holder.itemView, items[position], position)

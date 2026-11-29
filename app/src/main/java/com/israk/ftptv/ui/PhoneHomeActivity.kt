@@ -43,6 +43,20 @@ class PhoneHomeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            build()
+        } catch (e: Throwable) {
+            // never leave a phone user at a dead app: save the report and fall back to the player screen
+            runCatching {
+                val sw = java.io.StringWriter(); e.printStackTrace(java.io.PrintWriter(sw))
+                FtpTvApp.crashFile(this).writeText("PhoneHomeActivity failed to open\n\n$sw")
+            }
+            startActivity(Intent(this, PlayerActivity::class.java))
+            finish()
+        }
+    }
+
+    private fun build() {
         hideStatusBar()
         val root = FrameLayout(this).apply { setBackgroundColor(C.BG) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(20), dp(14), 0) }

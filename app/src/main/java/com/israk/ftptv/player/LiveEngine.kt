@@ -125,7 +125,16 @@ class LiveEngine(context: Context, private val scope: CoroutineScope, private va
         player.stop()
         player.clearMediaItems()
         listener.onState(State.Connecting(ch, null, 0, order.size))
-        next()
+        // a server the user picked for this channel is used straight away (no race); if it fails, the race takes over
+        val pin = app.prefs.pinnedSource(ch.id)
+        val pinned = order.firstOrNull { repo.keyOf(it) == pin }
+        if (pinned != null) {
+            listener.onState(State.Connecting(ch, repo.sourceTitle(pinned.sourceId), order.indexOf(pinned) + 1, order.size))
+            job = scope.launch {
+                val p = runCatching { repo.resolve(pinned) }.getOrNull()
+                if (p == null) { tried += repo.keyOf(pinned); next() } else attach(pinned, p)
+            }
+        } else next()
     }
 
     /** Manual pick from the server menu; also remembered for this channel. */

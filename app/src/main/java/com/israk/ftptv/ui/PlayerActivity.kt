@@ -80,6 +80,7 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
     private var pendingZap: Channel? = null
     private var wantChannel: String? = null
     private var longLeft = false
+    private var longRight = false
     private var longOk = false
     private var digits = ""
     private var lastBack = 0L
@@ -290,7 +291,7 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
 
     private val fixedVolume get() = audio.isVolumeFixed
 
-    override fun isMuted(): Boolean = if (fixedVolume) softMuted else audio.isStreamMute(AudioManager.STREAM_MUSIC)
+    private fun isMuted(): Boolean = if (fixedVolume) softMuted else audio.isStreamMute(AudioManager.STREAM_MUSIC)
 
     private fun changeVolume(d: Int) {
         if (fixedVolume) {
@@ -304,7 +305,7 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         showVolume()
     }
 
-    override fun onToggleMute() {
+    private fun onToggleMute() {
         if (fixedVolume) {
             softMuted = !softMuted
             engine.player.volume = if (softMuted) 0f else softVolume
@@ -338,7 +339,7 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
     }
 
     private fun openOverlay() {
-        if (all.isEmpty() && !app.repo.loading.value) { onSettings(); return }
+        if (all.isEmpty() && !app.repo.loading.value) { openSettings(); return }
         ui.removeCallbacks(hideBanner)
         banner.animate().cancel()
         banner.visibility = View.GONE // the panel covers this corner; the banner peeking through looks broken
@@ -362,12 +363,13 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { zap(+1); return true }
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { zap(-1); return true }
             KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.repeatCount == 0) { longLeft = false; event.startTracking() }; return true }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { changeVolume(+1); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (event.repeatCount == 0) { longRight = false; event.startTracking() }; return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (event.repeatCount == 0) { longOk = false; event.startTracking() }
                 return true
             }
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV_INPUT -> { openOverlay(); return true }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> { openSettings(); return true }
+            KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV_INPUT -> { openOverlay(); return true }
             KeyEvent.KEYCODE_INFO -> { current?.let { showBanner(it, Lists.label(listKey, prefs.favorites.value), 4000) }; return true }
             KeyEvent.KEYCODE_MUTE, KeyEvent.KEYCODE_VOLUME_MUTE -> { onToggleMute(); return true }
             KeyEvent.KEYCODE_LAST_CHANNEL -> { previousChannel?.let { id -> all.firstOrNull { it.id == id }?.let { playChannel(it) } }; return true }
@@ -381,6 +383,7 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         if (overlay.isOpen) return super.onKeyLongPress(keyCode, event)
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> { longLeft = true; onToggleMute(); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { longRight = true; openSettings(); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 longOk = true; current?.let { onFavMenu(it) }; return true
             }
@@ -394,6 +397,10 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
             KeyEvent.KEYCODE_DPAD_LEFT -> {
                 if (!longLeft && !event.isCanceled) changeVolume(-1)
                 longLeft = false; return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (!longRight && !event.isCanceled) changeVolume(+1)
+                longRight = false; return true
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                 if (!longOk && !event.isCanceled) { if (digits.isNotEmpty()) commitDigits() else openOverlay() }
@@ -426,10 +433,7 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         val n = digits.toIntOrNull()
         digits = ""
         numberView.visibility = View.GONE
-        val ch = all.firstOrNull { it.number == n } ?: all.filter { (n ?: 0) < it.number }.minByOrNull { it.number }
-        if (ch == null) { Toast.makeText(this, "No channel $n", Toast.LENGTH_SHORT).show(); return }
-        listKey = "all"; prefs.lastList = listKey
-        playChannel(ch)
+        if (n != null) goToNumber(n)
     }
 
     private fun onBack() {
@@ -481,25 +485,59 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         else showBanner(ch, Lists.label(listKey, prefs.favorites.value), 3000)
     }
 
-    override fun onFavMenu(ch: Channel) = FavoritesActivity.quickMenu(this, ch.id, ch.name) { overlay.refresh(); current?.let { if (it.id == ch.id && banner.visibility == View.VISIBLE) bannerName.text = (if (prefs.isFavorite(ch.id)) "★ " else "") + ch.name } }
+    private fun onFavMenu(ch: Channel) = FavoritesActivity.quickMenu(this, ch.id, ch.name) {
+        overlay.refresh()
+        if (current?.id == ch.id && banner.visibility == View.VISIBLE) bannerName.text = (if (prefs.isFavorite(ch.id)) "★ " else "") + ch.name
+    }
 
-    override fun onServerMenu() {
-        val ch = current ?: return
-        val order = engine.order
-        if (order.size < 2) { Toast.makeText(this, "Only one server has this channel", Toast.LENGTH_SHORT).show(); return }
-        val active = engine.active
-        val names = listOf("⚡ Automatic (fastest)") + order.mapIndexed { i, r ->
-            "${i + 1}. " + app.repo.sourceTitle(r.sourceId) + (if (r == active) "   ▶ playing" else "") +
-                (if (prefs.pinnedSource(ch.id) == app.repo.keyOf(r)) "   📌" else "")
+    /** Hold OK on a channel in the list: choose which server plays it (works for any channel, not only the current one). */
+    override fun onServerMenu(ch: Channel) {
+        val order = app.repo.ordered(ch)
+        if (order.isEmpty()) return
+        val playing = if (ch.id == current?.id) engine.active else null
+        val pin = prefs.pinnedSource(ch.id)
+        val names = listOf("⚡ Automatic (fastest)" + if (pin == null) "   ✓" else "") + order.mapIndexed { i, r ->
+            "${i + 1}. " + app.repo.sourceTitle(r.sourceId) + (if (r == playing) "   ▶ playing" else "") +
+                (if (pin == app.repo.keyOf(r)) "   📌" else "")
         }
-        choose("Server for ${ch.name}", names) { i ->
+        choose("${ch.number}  ${ch.name} — server", names) { i ->
             overlay.hide()
-            if (i == 0) { prefs.setPinnedSource(ch.id, null); engine.retry() } else engine.useServer(order[i - 1])
+            if (i == 0) prefs.setPinnedSource(ch.id, null) else prefs.setPinnedSource(ch.id, app.repo.keyOf(order[i - 1]))
+            if (ch.id == current?.id) {
+                if (i == 0) engine.retry() else engine.useServer(order[i - 1])
+            } else playChannel(ch)
         }
     }
 
-    override fun onManageFavorites() { overlay.hide(); startActivity(Intent(this, FavoritesActivity::class.java)) }
-    override fun onSettings() { overlay.hide(); startActivity(Intent(this, SettingsActivity::class.java)) }
+    /** "Channel number" in the list, for remotes without number keys (the Mi remote has none). */
+    override fun onNumberEntry() {
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "1 – ${all.maxOfOrNull { it.number } ?: 0}"
+            setSingleLine(true)
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setOnEditorActionListener { _, _, _ -> false }
+        }
+        val box = FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(input) }
+        val d = dialog().setTitle("Go to channel").setView(box)
+            .setPositiveButton("Go") { _, _ -> input.text.toString().toIntOrNull()?.let { goToNumber(it) } }
+            .setNegativeButton("Cancel", null)
+            .create()
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        d.show()
+        input.requestFocus()
+    }
+
+    private fun goToNumber(n: Int) {
+        val ch = all.firstOrNull { it.number == n } ?: all.filter { n < it.number }.minByOrNull { it.number }
+        if (ch == null) { Toast.makeText(this, "No channel $n", Toast.LENGTH_SHORT).show(); return }
+        overlay.hide()
+        listKey = "all"; prefs.lastList = listKey
+        playChannel(ch)
+    }
+
+    private fun openSettings() { overlay.hide(); startActivity(Intent(this, SettingsActivity::class.java)) }
 
     // ── lifecycle ──
 

@@ -44,8 +44,25 @@ class FtpTvApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        installCrashLog()
         prefs = Prefs(this)
         repo = ChannelRepository(this)
+    }
+
+    /** Keeps the last crash on disk; the next start shows it (so it can be shared) and avoids the screen that crashed. */
+    private fun installCrashLog() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching {
+                val sw = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(sw))
+                crashFile(this).writeText(
+                    "FTP TV ${BuildConfig.VERSION_NAME} · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}" +
+                        " · ${if (isTv(this)) "TV" else "phone"} · thread ${t.name}\n\n$sw",
+                )
+            }
+            previous?.uncaughtException(t, e)
+        }
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
@@ -63,6 +80,8 @@ class FtpTvApp : Application(), ImageLoaderFactory {
     companion object {
         lateinit var instance: FtpTvApp
             private set
+
+        fun crashFile(ctx: Context) = java.io.File(ctx.filesDir, "last_crash.txt")
 
         fun isTv(ctx: Context): Boolean {
             val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager

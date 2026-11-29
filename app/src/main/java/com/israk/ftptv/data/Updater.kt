@@ -24,6 +24,10 @@ import java.util.concurrent.TimeUnit
  */
 object Updater {
     private const val LATEST = "https://api.github.com/repos/imisrakssr/FTP-TV/releases/latest"
+    private const val FEED = "https://github.com/imisrakssr/FTP-TV/releases.atom"
+
+    private fun unescapeHtml(s: String) = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+        .replace(Regex("<li>"), "- ").replace(Regex("<[^>]+>"), "").trim()
 
     data class Release(val version: String, val code: Int, val notes: String, val apkUrl: String, val size: Long)
 
@@ -66,39 +70,40 @@ object Updater {
         if (!quiet) _state.value = State.Checking
         app.appScope.launch(Dispatchers.IO) {
             val result = runCatching {
-                // a build can be for phones only or TV only, so take the newest release that has this device's APK
-                val req = Request.Builder().url(LATEST.substringBeforeLast("/latest") + "?per_page=15")
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "FTPTV/${BuildConfig.VERSION_NAME}")
-                    .build()
-                val body = app.http.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) throw java.io.IOException("GitHub HTTP ${r.code}")
+                // The releases feed and the download links aren't rate-limited like GitHub's API (60 calls/hour,
+                // which the test runs used up and made every check fail). A build can be for phones only or
+                // TV only, so walk the newest tags and take the first that has this device's APK.
+                val client = app.http.newBuilder().callTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
+                val feed = client.newCall(
+                    Request.Builder().url(FEED).header("User-Agent", "FTPTV/${BuildConfig.VERSION_NAME}").build()
+                ).execute().use { r ->
+                    if (!r.isSuccessful) throw java.io.IOException("GitHub answered ${r.code}")
                     r.body?.string().orEmpty()
                 }
+                val entries = Regex("<entry>([\\s\\S]*?)</entry>").findAll(feed).map { it.groupValues[1] }.toList()
                 val suffix = abiSuffix(app)
-                fun assetOf(o: JSONObject): JSONObject? {
-                    val a = o.optJSONArray("assets") ?: return null
-                    for (i in 0 until a.length()) { val x = a.optJSONObject(i) ?: continue; if (x.optString("name").endsWith(suffix)) return x }
-                    return null
+                val newer = entries.mapNotNull { e ->
+                    val tag = Regex("/releases/tag/(v[0-9.]+)").find(e)?.groupValues?.get(1) ?: return@mapNotNull null
+                    if (compareVersions(tag.removePrefix("v"), BuildConfig.VERSION_NAME) <= 0) return@mapNotNull null
+                    val notes = Regex("<content[^>]*>([\\s\\S]*?)</content>").find(e)?.groupValues?.get(1).orEmpty()
+                    tag to unescapeHtml(notes)
                 }
-                val arr = JSONArray(body)
-                val releases = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
-                    .filter { !it.optBoolean("draft") && !it.optBoolean("prerelease") }
-                val o = releases.firstOrNull { assetOf(it) != null } ?: throw java.io.IOException("No release found")
-                val tag = o.optString("tag_name").ifBlank { throw java.io.IOException("No release found") }
-                if (compareVersions(tag.removePrefix("v"), BuildConfig.VERSION_NAME) <= 0) return@runCatching State.UpToDate
-                val asset = assetOf(o)!!
-                val notes = releases.takeWhile { r -> compareVersions(r.optString("tag_name").removePrefix("v"), BuildConfig.VERSION_NAME) > 0 }
-                    .filter { assetOf(it) != null }
-                    .joinToString("\n") { cleanNotes(it.optString("body")) }
-                State.Available(
-                    Release(
-                        version = tag.removePrefix("v"), code = 0, notes = notes,
-                        apkUrl = asset.optString("browser_download_url").ifBlank { throw java.io.IOException("No download link") },
-                        size = asset.optLong("size"),
-                    )
+                if (newer.isEmpty()) return@runCatching State.UpToDate
+                for ((tag, _) in newer) {
+                    val url = "https://github.com/imisrakssr/FTP-TV/releases/download/$tag/FTPTV-$tag$suffix"
+                    val code = client.newCall(Request.Builder().url(url).head().header("User-Agent", "FTPTV").build()).execute().use { it.code }
+                    if (code in 200..399) {
+                        val notes = newer.takeWhile { it.first != tag }.plus(newer.first { it.first == tag }).joinToString("\n") { cleanNotes(it.second) }
+                        return@runCatching State.Available(Release(tag.removePrefix("v"), 0, notes, url, 0))
+                    }
+                }
+                State.UpToDate
+            }.getOrElse {
+                State.Failed(
+                    if (it is java.io.InterruptedIOException || it is java.net.UnknownHostException || it is java.net.ConnectException)
+                        "Couldn't reach GitHub — check the internet and try again" else (it.message ?: it.toString())
                 )
-            }.getOrElse { State.Failed(it.message ?: it.toString()) }
+            }
             when (result) {
                 is State.Available -> _available.value = result.release
                 State.UpToDate -> _available.value = null

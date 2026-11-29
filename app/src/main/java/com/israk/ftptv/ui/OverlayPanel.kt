@@ -2,14 +2,13 @@ package com.israk.ftptv.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -22,8 +21,11 @@ import com.israk.ftptv.data.Channel
 import com.israk.ftptv.data.Lists
 
 /**
- * The see-through panel OK opens over the playing video: categories on the left, that list's channels
- * (current one centred, so previous/next sit right above/below) and a row of quick actions.
+ * The see-through panel OK opens over the playing video: categories on the left (with "Channel number"
+ * on top), that list's channels on the right with the current one centred, so previous/next sit right above/below.
+ *
+ * D-pad: ◀ from a channel → its category · ▶ or OK on a category → first channel of it · ▲ on the first
+ * channel stays there · hold OK on a channel → server menu for that channel.
  */
 @SuppressLint("ViewConstructor")
 class OverlayPanel(context: Context, private val host: Host) : FrameLayout(context) {
@@ -32,14 +34,14 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
         fun channels(): List<Channel>
         fun currentChannel(): Channel?
         fun currentList(): String
-        fun isMuted(): Boolean
         fun onPick(listKey: String, ch: Channel)
-        fun onFavMenu(ch: Channel)
-        fun onToggleMute()
-        fun onServerMenu()
-        fun onManageFavorites()
-        fun onSettings()
+        fun onServerMenu(ch: Channel)
+        fun onNumberEntry()
         fun onUserActivity()
+    }
+
+    private companion object {
+        const val NUMBER_KEY = "#number"
     }
 
     private val app = FtpTvApp.instance
@@ -47,13 +49,16 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
     private val list = RecyclerView(context)
     private val header = context.label("", 20f, bold = true)
     private val sub = context.label("", 13f, C.DIM)
-    private val actions = LinearLayout(context)
     private var shownKey = "all"
+    private var shownChannels: List<Channel> = emptyList()
     /** True while the panel is opening: Android may hand focus to the first category on its own, which must not switch the list. */
     private var settling = false
-    private var shownChannels: List<Channel> = emptyList()
     private val catAdapter: ListAdapter<Lists.Entry>
     private val chAdapter: ListAdapter<Channel>
+
+    // switching the channel list while the user holds ▼ in the categories is done once the focus rests
+    private var pendingKey: String? = null
+    private val switchList = Runnable { pendingKey?.let { k -> pendingKey = null; if (isOpen) safely { showList(k, keepFocus = true) } } }
 
     init {
         visibility = GONE
@@ -73,7 +78,7 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
 
         // ── categories ──
         catAdapter = ListAdapter(
-            create = { parent ->
+            create = { _ ->
                 context.label("", 16f).apply {
                     layoutParams = RecyclerView.LayoutParams(MATCH, WRAP).apply { bottomMargin = context.dp(4) }
                     setPadding(context.dp(14), context.dp(11), context.dp(14), context.dp(11))
@@ -87,14 +92,29 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
                 v as TextView
                 v.text = e.label
                 v.isSelected = e.key == shownKey
-                v.setOnFocusChangeListener { _, f -> if (f && !settling) { host.onUserActivity(); showList(e.key, keepFocus = true) } }
-                v.setOnClickListener { showList(e.key, keepFocus = false); focusCurrentOrFirst() }
+                v.setOnFocusChangeListener { _, f ->
+                    if (f && !settling) {
+                        host.onUserActivity()
+                        if (e.key != NUMBER_KEY) { pendingKey = e.key; removeCallbacks(switchList); postDelayed(switchList, 140) }
+                    }
+                }
+                v.setOnClickListener { if (e.key == NUMBER_KEY) host.onNumberEntry() else openCategory(e.key) }
+                v.setOnKeyListener { _, code, ev ->
+                    if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                    when (code) {
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> { if (e.key != NUMBER_KEY) openCategory(e.key); true }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> true
+                        KeyEvent.KEYCODE_DPAD_UP -> cats.getChildAdapterPosition(v) == 0
+                        KeyEvent.KEYCODE_DPAD_DOWN -> cats.getChildAdapterPosition(v) == catAdapter.itemCount - 1
+                        else -> false
+                    }
+                }
             },
         )
         cats.layoutManager = LinearLayoutManager(context)
         cats.adapter = catAdapter
         cats.itemAnimator = null
-        panel.addView(cats, lp(context.dp(210), MATCH))
+        panel.addView(cats, lp(context.dp(230), MATCH))
 
         // ── channels ──
         val right = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -106,14 +126,9 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
         list.layoutManager = LinearLayoutManager(context)
         list.adapter = chAdapter
         list.itemAnimator = null
-        list.setHasFixedSize(true)
-        list.setItemViewCacheSize(12)
+        list.setItemViewCacheSize(6)
+        list.recycledViewPool.setMaxRecycledViews(0, 24)
         right.addView(list, lp(MATCH, 0, 1f))
-
-        val scroller = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFillViewport = false }
-        actions.orientation = LinearLayout.HORIZONTAL
-        scroller.addView(actions)
-        right.addView(scroller, lp(MATCH, WRAP).apply { topMargin = context.dp(10) })
     }
 
     private fun channelRow(parent: ViewGroup): View {
@@ -125,17 +140,17 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
             setPadding(ctx.dp(10), 0, ctx.dp(12), 0)
             background = ctx.focusBg(selected = 0x33E50914)
             isFocusable = true; isClickable = true; isLongClickable = true
-            addView(ctx.label("", 15f, C.DIM, bold = true).apply { tag = "num"; gravity = Gravity.END; duplicateParentStateIfFocus() }, lp(ctx.dp(40), WRAP))
+            addView(ctx.label("", 15f, C.DIM, bold = true).apply { tag = "num"; gravity = Gravity.END; followFocus() }, lp(ctx.dp(44), WRAP))
             addView(ImageView(ctx).apply {
                 tag = "logo"; scaleType = ImageView.ScaleType.FIT_CENTER
                 background = rounded(0x22FFFFFF, ctx.dpf(6f)); setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3))
             }, lp(ctx.dp(56), ctx.dp(38)).apply { leftMargin = ctx.dp(10); rightMargin = ctx.dp(12) })
-            addView(ctx.label("", 17f).apply { tag = "name"; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; duplicateParentStateIfFocus() }, lp(0, WRAP, 1f))
-            addView(ctx.label("", 13f, C.DIM).apply { tag = "meta"; duplicateParentStateIfFocus() }, lp(WRAP, WRAP))
+            addView(ctx.label("", 17f).apply { tag = "name"; maxLines = 1; ellipsize = TextUtils.TruncateAt.END; followFocus() }, lp(0, WRAP, 1f))
+            addView(ctx.label("", 13f, C.DIM).apply { tag = "meta"; followFocus() }, lp(WRAP, WRAP))
         }
     }
 
-    private fun TextView.duplicateParentStateIfFocus() {
+    private fun TextView.followFocus() {
         isDuplicateParentStateEnabled = true
         setTextColor(focusText(currentTextColor))
     }
@@ -143,28 +158,38 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
     private fun bindChannel(v: View, ch: Channel) {
         val cur = host.currentChannel()?.id == ch.id
         v.isSelected = cur
-        (v.findViewWithTag<TextView>("num")).text = ch.number.toString()
-        (v.findViewWithTag<TextView>("name")).text = (if (cur) "▶ " else "") + ch.name
-        val fav = app.prefs.isFavorite(ch.id)
-        (v.findViewWithTag<TextView>("meta")).text = buildString {
-            if (fav) append("★ ")
+        v.findViewWithTag<TextView>("num").text = ch.number.toString()
+        v.findViewWithTag<TextView>("name").text = (if (cur) "▶ " else "") + ch.name
+        v.findViewWithTag<TextView>("meta").text = buildString {
+            if (app.prefs.isFavorite(ch.id)) append("★ ")
             if (ch.streams.size > 1) append("${ch.streams.size} srv")
         }
         val logo = v.findViewWithTag<ImageView>("logo")
         logo.dispose() // a recycled row must not finish loading the previous channel's logo
         if (ch.logo != null) logo.load(ch.logo) { size(160, 110) } else logo.setImageDrawable(null)
         v.setOnClickListener { host.onPick(shownKey, ch) }
-        v.setOnLongClickListener { host.onFavMenu(ch); true }
+        v.setOnLongClickListener { host.onServerMenu(ch); true }
         v.setOnFocusChangeListener { _, f -> if (f) host.onUserActivity() }
+        v.setOnKeyListener { _, code, ev ->
+            if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            val p = list.getChildAdapterPosition(v)
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_UP -> p <= 0 // stay on the first channel
+                KeyEvent.KEYCODE_DPAD_DOWN -> p >= chAdapter.itemCount - 1
+                KeyEvent.KEYCODE_DPAD_RIGHT -> true
+                KeyEvent.KEYCODE_DPAD_LEFT -> { focusCategory(); true }
+                else -> false
+            }
+        }
     }
 
     val isOpen get() = visibility == VISIBLE
 
     fun show() {
         settling = true
-        buildActions()
-        val groups = app.prefs.favorites.value
-        catAdapter.submit(Lists.entries(groups))
+        pendingKey = null
+        removeCallbacks(switchList)
+        catAdapter.submit(entries())
         showList(host.currentList(), keepFocus = false)
         descendantFocusability = FOCUS_AFTER_DESCENDANTS
         visibility = VISIBLE
@@ -175,6 +200,7 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
 
     fun hide() {
         if (!isOpen) return
+        removeCallbacks(switchList)
         // block focus first, so clearing it can't land on another row of the panel that's going away
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         findFocus()?.clearFocus()
@@ -182,15 +208,22 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
         visibility = GONE
     }
 
-    /** Re-binds after favorites / mute changes, keeping focus where it is. */
+    /** Re-binds after favorites changes, keeping focus where it is. */
     fun refresh() {
         if (!isOpen) return
-        buildActions()
-        val groups = app.prefs.favorites.value
-        catAdapter.submit(Lists.entries(groups))
-        val focusedPos = list.focusedChild?.let { list.getChildAdapterPosition(it) } ?: -1
-        showList(shownKey, keepFocus = true)
-        if (focusedPos >= 0) list.post { list.findViewHolderForAdapterPosition(focusedPos.coerceAtMost(chAdapter.itemCount - 1))?.itemView?.requestFocus() }
+        safely {
+            catAdapter.submit(entries())
+            val focusedPos = list.focusedChild?.let { list.getChildAdapterPosition(it) } ?: -1
+            showList(shownKey, keepFocus = true)
+            if (focusedPos >= 0) list.post { list.findViewHolderForAdapterPosition(focusedPos.coerceAtMost(chAdapter.itemCount - 1))?.itemView?.requestFocus() }
+        }
+    }
+
+    private fun entries() = listOf(Lists.Entry(NUMBER_KEY, "🔢  Channel number")) + Lists.entries(app.prefs.favorites.value)
+
+    /** Never touch a list while it is laying itself out (holding ▼ fast-scrolls); try again a frame later. */
+    private fun safely(block: () -> Unit) {
+        if (cats.isComputingLayout || list.isComputingLayout) post { safely(block) } else block()
     }
 
     private fun showList(key: String, keepFocus: Boolean) {
@@ -201,9 +234,9 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
         shownChannels = chs
         header.text = Lists.label(key, groups)
         sub.text = when {
-            chs.isEmpty() && key.startsWith("fav:") -> "Empty — hold OK on a channel to add it here"
+            chs.isEmpty() && key.startsWith("fav:") -> "Empty — hold OK while watching a channel to add it here"
             chs.isEmpty() -> "No channels here right now"
-            else -> "${chs.size} channels · hold OK on a channel for favorites"
+            else -> "${chs.size} channels · hold OK on a channel to pick its server"
         }
         for (i in 0 until cats.childCount) {
             val c = cats.getChildAt(i)
@@ -211,10 +244,28 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
             if (pos >= 0) c.isSelected = catAdapter.items.getOrNull(pos)?.key == key
         }
         if (changed) {
+            list.stopScroll()
             chAdapter.submit(chs)
             val idx = chs.indexOfFirst { it.id == host.currentChannel()?.id }
             (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(idx.coerceAtLeast(0), list.height / 3)
         } else if (!keepFocus) chAdapter.notifyDataSetChanged()
+    }
+
+    /** ▶ / OK on a category: show it and put the focus on its first channel. */
+    private fun openCategory(key: String) {
+        removeCallbacks(switchList); pendingKey = null
+        safely {
+            showList(key, keepFocus = true)
+            if (shownChannels.isEmpty()) return@safely
+            (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(0, 0)
+            list.post { list.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        }
+    }
+
+    private fun focusCategory() {
+        val i = catAdapter.items.indexOfFirst { it.key == shownKey }.coerceAtLeast(0)
+        cats.scrollToPosition(i)
+        cats.post { cats.findViewHolderForAdapterPosition(i)?.itemView?.requestFocus() }
     }
 
     private fun focusCurrentOrFirst() {
@@ -231,18 +282,5 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
             list.findViewHolderForAdapterPosition(idx)?.itemView?.requestFocus() ?: list.requestFocus()
             settling = false
         }
-    }
-
-    private fun buildActions() {
-        actions.removeAllViews()
-        fun add(text: String, onClick: () -> Unit) {
-            actions.addView(context.pill(text) { host.onUserActivity(); onClick() }, lp(WRAP, WRAP).apply { rightMargin = context.dp(8) })
-        }
-        add(if (host.isMuted()) "🔇 Unmute" else "🔊 Mute") { host.onToggleMute(); refresh() }
-        val cur = host.currentChannel()
-        if (cur != null && cur.streams.size > 1) add("⇄ Server") { host.onServerMenu() }
-        if (cur != null) add(if (app.prefs.isFavorite(cur.id)) "★ Favorite" else "☆ Favorite") { host.onFavMenu(cur) }
-        add("☰ Favorites") { host.onManageFavorites() }
-        add("⚙ Settings") { host.onSettings() }
     }
 }

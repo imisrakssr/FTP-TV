@@ -116,6 +116,7 @@ class SettingsActivity : ComponentActivity() {
         rows += Row.Item("Buffering", if (prefs.bufferMode == 0) "Fast zapping" else "Stable (weak connection)",
             { prefs.bufferMode = 1 - prefs.bufferMode; render(); Toast.makeText(this, "Applies when you reopen the player", Toast.LENGTH_SHORT).show() })
         rows += Row.Item("When the app opens", if (prefs.startWithLast) "Last watched channel" else "First channel", { prefs.startWithLast = !prefs.startWithLast; render() })
+        rows += Row.Item("Favorite folders", "Group & reorder", { startActivity(android.content.Intent(this, FavoritesActivity::class.java)) })
 
         rows += Row.Header("Servers")
         val status = app.repo.status.value
@@ -136,7 +137,7 @@ class SettingsActivity : ComponentActivity() {
             }) else null)
         }
         rows += Row.Item("Refresh channel list", if (app.repo.loading.value) "Working…" else "${app.repo.channels.value.size} channels", { app.repo.refresh(); render() })
-        rows += Row.Item("Add M3U playlist…", "Your own link", { addM3u() })
+        rows += Row.Item("Add M3U playlist…", "Scan a QR code with your phone", { addM3u() })
 
         rows += Row.Header("App")
         val upd = when (val s = Updater.state.value) {
@@ -157,7 +158,6 @@ class SettingsActivity : ComponentActivity() {
                 else -> Updater.check()
             }
         })
-        rows += Row.Item("Favorites folders", "Group & reorder", { startActivity(android.content.Intent(this, FavoritesActivity::class.java)) })
         rows += Row.Item("About", "FTP TV v${BuildConfig.VERSION_NAME} · Made ❤️ by Israk Sisir", {
             dialog().setTitle("FTP TV").setMessage(
                 "Live TV for BDIX/FTP servers, built for the Mi TV Stick.\n\n" +
@@ -167,11 +167,50 @@ class SettingsActivity : ComponentActivity() {
         })
 
         val focusedPos = rv.focusedChild?.let { rv.getChildAdapterPosition(it) } ?: -1
-        adapter.submit(rows)
-        if (focusedPos >= 0) rv.post { rv.findViewHolderForAdapterPosition(focusedPos)?.itemView?.requestFocus() }
+        val sizeChanged = rows.size != adapter.itemCount
+        // same rows → only the changed values are redrawn in place (no list jump / flicker while adjusting)
+        adapter.submitChanged(rows) { a, b ->
+            (a is Row.Header && b is Row.Header && a.title == b.title) ||
+                (a is Row.Item && b is Row.Item && a.title == b.title && a.value == b.value)
+        }
+        if (sizeChanged && focusedPos >= 0) rv.post { rv.findViewHolderForAdapterPosition(focusedPos)?.itemView?.requestFocus() }
     }
 
+    private var paste: PasteServer? = null
+
+    /** Shows a QR code: scan it with a phone, paste the link there, and it lands here. Typing stays possible. */
     private fun addM3u() {
+        val server = PasteServer { name, url ->
+            runOnUiThread {
+                prefs.addM3u(name.ifBlank { url.substringAfter("://").substringBefore('/') }, url)
+                app.repo.refresh()
+                render()
+                qrDialog?.dismiss()
+                Toast.makeText(this, "Playlist added — loading channels…", Toast.LENGTH_LONG).show()
+            }
+        }
+        val address = server.start()
+        if (address == null) { typeM3u(); return }
+        paste?.stop(); paste = server
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(12), dp(24), dp(4))
+        }
+        box.addView(android.widget.ImageView(this).apply { setImageBitmap(PasteServer.qr(address, 480)) }, lp(dp(220), dp(220)))
+        box.addView(label("Scan with your phone (same Wi-Fi), paste the playlist link, tap “Add to TV”.", 15f).apply { gravity = Gravity.CENTER },
+            lp(MATCH, WRAP).apply { topMargin = dp(14) })
+        box.addView(label(address, 17f, C.ACCENT, bold = true).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).apply { topMargin = dp(8) })
+        qrDialog = dialog().setTitle("Add M3U playlist").setView(box)
+            .setPositiveButton("Type it instead") { _, _ -> typeM3u() }
+            .setNegativeButton("Close", null)
+            .setOnDismissListener { server.stop(); if (paste === server) paste = null }
+            .show()
+    }
+
+    private var qrDialog: android.app.AlertDialog? = null
+
+    private fun typeM3u() {
         ask("Playlist link (M3U / M3U8)", "http://", "http://server/playlist.m3u") { url ->
             if (!url.startsWith("http")) { Toast.makeText(this, "Enter a http:// or https:// link", Toast.LENGTH_SHORT).show(); return@ask }
             ask("Name for this server", url.substringAfter("://").substringBefore('/')) { name ->
@@ -180,6 +219,11 @@ class SettingsActivity : ComponentActivity() {
                 render()
             }
         }
+    }
+
+    override fun onDestroy() {
+        paste?.stop()
+        super.onDestroy()
     }
 
     private fun onUpdateState(s: Updater.State) {
