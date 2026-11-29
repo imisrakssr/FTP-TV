@@ -498,13 +498,27 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         val names = listOf("⚡ Automatic (fastest)") + order.mapIndexed { i, r ->
             "${i + 1}. " + app.repo.sourceTitle(r.sourceId) + (if (r == playing) "   ▶ playing" else "")
         }
-        choose("${ch.number}  ${ch.name} — server", names) { i ->
-            overlay.hide()
-            val pick = if (i == 0) null else order[i - 1]
-            if (ch.id == current?.id) {
-                if (pick == null) engine.retry() else engine.useServer(pick)
-            } else playChannel(ch, pick)
+        val d = dialog().setTitle("${ch.number}  ${ch.name} — server")
+            .setItems(names.toTypedArray()) { _, i ->
+                overlay.hide()
+                val pick = if (i == 0) null else order[i - 1]
+                if (ch.id == current?.id) {
+                    if (pick == null) engine.retry() else engine.useServer(pick)
+                } else playChannel(ch, pick)
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        d.setOnShowListener {
+            // hold OK on a server: move it to another channel, or make a new channel from it
+            d.listView?.setOnItemLongClickListener { _, _, pos, _ ->
+                if (pos == 0) return@setOnItemLongClickListener false
+                d.dismiss()
+                ServerTools.actions(this, order[pos - 1], ch) { overlay.refresh() }
+                true
+            }
         }
+        d.show()
+        if (!isTv) Toast.makeText(this, "Long-press a server to move it or make a new channel", Toast.LENGTH_SHORT).show()
     }
 
     /** "Channel number" in the list, for remotes without number keys (the Mi remote has none). */

@@ -79,6 +79,8 @@ class ChannelRepository(private val app: FtpTvApp) {
         val merged = LinkedHashMap<String, MutableList<StreamRef>>()
         val logos = HashMap<String, String>()
         val statuses = ArrayList<SourceStatus>()
+        val moves = app.prefs.streamMoves()
+        val infoById = infos().associateBy { it.id }
         val failed = HashSet<String>()
         for ((cfg, pair) in results) {
             val (r, ms) = pair
@@ -92,7 +94,9 @@ class ChannelRepository(private val app: FtpTvApp) {
             val usedKeys = HashSet<String>()
             var count = 0
             for (s in list) {
-                val ch = Overrides.resolve(cfg.id, s.name, Catalog.match(s.name)) ?: continue
+                // a stream the user moved goes where they put it; otherwise the catalog / corrections decide
+                val ch = moves[keyOf(s.ref)]?.let { infoById[it] }
+                    ?: Overrides.resolve(cfg.id, s.name, Catalog.match(s.name)) ?: continue
                 if (!usedKeys.add(s.ref.key)) continue
                 val refs = merged.getOrPut(ch.id) { ArrayList() }
                 if (refs.none { it.sourceId == s.ref.sourceId && it.key == s.ref.key }) { refs += s.ref; count++ }
@@ -114,11 +118,45 @@ class ChannelRepository(private val app: FtpTvApp) {
         runCatching { saveCache(built) }
     }
 
+    /** Catalog channels plus the ones the user created; user channels are numbered after the catalog. */
+    fun infos(): List<CatalogChannel> = Catalog.all + app.prefs.userChannels().map {
+        CatalogChannel(it.id, it.name, setOf(it.category), Region.INTL, emptyList())
+    }
+
     private fun build(merged: Map<String, List<StreamRef>>, logos: Map<String, String>): List<Channel> =
-        Catalog.all.mapIndexedNotNull { i, info ->
+        infos().mapIndexedNotNull { i, info ->
             val refs = merged[info.id]?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
             Channel(info, i + 1, logos[info.id], refs)
         }
+
+    /** Moves one server stream to another channel, now and on every later refresh / restart. */
+    fun reassign(ref: StreamRef, toChannelId: String) {
+        val key = keyOf(ref)
+        app.prefs.setStreamMove(key, toChannelId)
+        val merged = LinkedHashMap<String, MutableList<StreamRef>>()
+        val logos = HashMap<String, String>()
+        for (ch in _channels.value) {
+            val l = merged.getOrPut(ch.id) { ArrayList() }
+            ch.streams.forEach { if (keyOf(it) != key) l += it }
+            ch.logo?.let { logos[ch.id] = it }
+        }
+        merged.getOrPut(toChannelId) { ArrayList() }.add(0, ref)
+        val built = build(merged, logos)
+        _channels.value = built
+        app.appScope.launch(Dispatchers.IO) { runCatching { saveCache(built) } }
+    }
+
+    /** "Create new channel": makes it, then moves the stream into it. Returns the new channel's id. */
+    fun createChannelFor(ref: StreamRef, name: String, category: Category): String {
+        val ch = app.prefs.addUserChannel(name, category)
+        reassign(ref, ch.id)
+        return ch.id
+    }
+
+    fun resetEdits() {
+        app.prefs.clearChannelEdits()
+        refresh()
+    }
 
     // ── picking the fastest server ──
 

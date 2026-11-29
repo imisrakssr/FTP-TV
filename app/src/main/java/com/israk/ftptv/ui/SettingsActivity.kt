@@ -138,6 +138,14 @@ class SettingsActivity : ComponentActivity() {
         }
         rows += Row.Item("Refresh channel list", if (app.repo.loading.value) "Working…" else "${app.repo.channels.value.size} channels", { app.repo.refresh(); render() })
         rows += Row.Item("Add M3U playlist…", "Scan a QR code with your phone", { addM3u() })
+        val moves = prefs.streamMoves().size
+        val made = prefs.userChannels().size
+        rows += Row.Item("My channel edits", if (moves + made == 0) "None — hold OK on a server to move it" else "$moves moved · $made new — OK to undo all", {
+            if (moves + made > 0) dialog().setTitle("Undo all channel edits?")
+                .setMessage("Moved servers go back to their usual channels and the channels you created are removed.")
+                .setPositiveButton("Undo all") { _, _ -> app.repo.resetEdits(); render() }
+                .setNegativeButton("Cancel", null).show()
+        })
 
         rows += Row.Header("App")
         val upd = when (val s = Updater.state.value) {

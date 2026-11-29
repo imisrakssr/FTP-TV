@@ -10,6 +10,9 @@ import java.util.UUID
 
 data class FavGroup(val id: String, val name: String, val ids: List<String>)
 
+/** A channel the user made from the server menu ("Create new channel"). */
+data class UserChannel(val id: String, val name: String, val category: Category)
+
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("ftptv", Context.MODE_PRIVATE)
 
@@ -172,5 +175,42 @@ class Prefs(ctx: Context) {
                 else -> g
             }
         })
+    }
+
+    // ── the user's own channel edits (server menu → hold OK): kept across restarts ──
+
+    fun userChannels(): List<UserChannel> = runCatching {
+        val a = JSONArray(sp.getString("user_channels", "[]") ?: "[]")
+        (0 until a.length()).mapNotNull { i ->
+            val o = a.getJSONObject(i)
+            val cat = runCatching { Category.valueOf(o.getString("cat")) }.getOrDefault(Category.ENTERTAINMENT)
+            UserChannel(o.getString("id"), o.getString("name"), cat)
+        }
+    }.getOrDefault(emptyList())
+
+    fun addUserChannel(name: String, category: Category): UserChannel {
+        val ch = UserChannel("u_" + UUID.randomUUID().toString().take(8), name, category)
+        val a = JSONArray()
+        (userChannels() + ch).forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("cat", it.category.name)) }
+        sp.edit().putString("user_channels", a.toString()).commit()
+        return ch
+    }
+
+    /** "sourceId|key" of a server stream → the channel it was moved to. */
+    fun streamMoves(): Map<String, String> = runCatching {
+        val o = JSONObject(sp.getString("stream_moves", "{}") ?: "{}")
+        val m = HashMap<String, String>()
+        o.keys().forEach { k -> m[k] = o.getString(k) }
+        m
+    }.getOrDefault(emptyMap())
+
+    fun setStreamMove(streamKey: String, channelId: String) {
+        val o = runCatching { JSONObject(sp.getString("stream_moves", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        o.put(streamKey, channelId)
+        sp.edit().putString("stream_moves", o.toString()).commit() // commit: survives the app being closed right after
+    }
+
+    fun clearChannelEdits() {
+        sp.edit().remove("stream_moves").remove("user_channels").commit()
     }
 }
