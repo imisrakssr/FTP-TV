@@ -53,6 +53,7 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
     private var shownChannels: List<Channel> = emptyList()
     /** True while the panel is opening: Android may hand focus to the first category on its own, which must not switch the list. */
     private var settling = false
+    private var longFired = false
     private val catAdapter: ListAdapter<Lists.Entry>
     private val chAdapter: ListAdapter<Channel>
 
@@ -168,9 +169,19 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
         logo.dispose() // a recycled row must not finish loading the previous channel's logo
         if (ch.logo != null) logo.load(ch.logo) { size(160, 110) } else logo.setImageDrawable(null)
         v.setOnClickListener { host.onPick(shownKey, ch) }
-        v.setOnLongClickListener { host.onServerMenu(ch); true }
+        v.setOnLongClickListener { if (!longFired) host.onServerMenu(ch); true } // touch long-press (phone)
         v.setOnFocusChangeListener { _, f -> if (f) host.onUserActivity() }
         v.setOnKeyListener { _, code, ev ->
+            val confirm = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+            // hold OK = the remote repeats the key: open the server menu on the first repeat (Android's own
+            // long-click timer misses some remotes and adb's long press), and swallow the rest + the release
+            if (confirm) {
+                if (ev.action == KeyEvent.ACTION_DOWN && (ev.repeatCount == 1 || (ev.isLongPress && !longFired))) {
+                    longFired = true; v.isPressed = false; host.onServerMenu(ch); return@setOnKeyListener true
+                }
+                if (longFired) { if (ev.action == KeyEvent.ACTION_UP) longFired = false; return@setOnKeyListener true }
+                return@setOnKeyListener false
+            }
             if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
             val p = list.getChildAdapterPosition(v)
             when (code) {

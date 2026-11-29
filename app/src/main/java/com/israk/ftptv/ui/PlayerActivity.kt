@@ -510,11 +510,19 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
             .create()
         d.setOnShowListener {
             // hold OK on a server: move it to another channel, or make a new channel from it
-            d.listView?.setOnItemLongClickListener { _, _, pos, _ ->
-                if (pos == 0) return@setOnItemLongClickListener false
+            fun serverTools(pos: Int): Boolean {
+                if (pos <= 0) return false
                 d.dismiss()
                 ServerTools.actions(this, order[pos - 1], ch) { overlay.refresh() }
-                true
+                return true
+            }
+            d.listView?.setOnItemLongClickListener { _, _, pos, _ -> serverTools(pos) } // touch
+            // remote: holding OK repeats the key — act on the first repeat (the list's long-click timer isn't reliable on TV)
+            d.listView?.setOnKeyListener { lv, code, ev ->
+                val confirm = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                if (confirm && ev.action == KeyEvent.ACTION_DOWN && (ev.repeatCount == 1 || ev.isLongPress)) {
+                    serverTools((lv as android.widget.ListView).selectedItemPosition)
+                } else confirm && ev.repeatCount > 0
             }
         }
         d.show()
