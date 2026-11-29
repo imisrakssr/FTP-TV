@@ -118,16 +118,32 @@ class ChannelRepository(private val app: FtpTvApp) {
         runCatching { saveCache(built) }
     }
 
-    /** Catalog channels plus the ones the user created; user channels are numbered after the catalog. */
-    fun infos(): List<CatalogChannel> = Catalog.all + app.prefs.userChannels().map {
-        CatalogChannel(it.id, it.name, setOf(it.category), Region.INTL, emptyList())
+    /**
+     * Catalog channels plus the ones the user created. The catalog keeps its order; a created channel is placed among
+     * the channels of its category at its A–Z spot (before the first one whose name comes later, else after the last).
+     * Numbers are the position in this list (see [numbers]).
+     */
+    fun infos(): List<CatalogChannel> {
+        val result = Catalog.all.toMutableList()
+        for (u in app.prefs.userChannels()) {
+            val info = CatalogChannel(u.id, u.name, setOf(u.category), Region.INTL, emptyList())
+            val sameCat = result.indices.filter { u.category in result[it].categories }
+            val before = sameCat.firstOrNull { result[it].name.compareTo(u.name, ignoreCase = true) > 0 }
+            result.add(before ?: (sameCat.lastOrNull()?.plus(1) ?: result.size), info)
+        }
+        return result
     }
 
-    private fun build(merged: Map<String, List<StreamRef>>, logos: Map<String, String>): List<Channel> =
-        infos().mapIndexedNotNull { i, info ->
-            val refs = merged[info.id]?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
-            Channel(info, i + 1, logos[info.id], refs)
+    /** Channel numbers follow the list order: 1, 2, 3… with no gaps; a created channel shifts the ones after it by one. */
+    fun numbers(): Map<String, Int> = infos().withIndex().associate { (i, c) -> c.id to i + 1 }
+
+    private fun build(merged: Map<String, List<StreamRef>>, logos: Map<String, String>): List<Channel> {
+        val num = numbers()
+        return infos().mapNotNull { info ->
+            val refs = merged[info.id]?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            Channel(info, num[info.id] ?: 0, logos[info.id], refs)
         }
+    }
 
     /** Moves one server stream to another channel, now and on every later refresh / restart. */
     fun reassign(ref: StreamRef, toChannelId: String) {

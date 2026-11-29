@@ -529,24 +529,66 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         if (!isTv) Toast.makeText(this, "Long-press a server to move it or make a new channel", Toast.LENGTH_SHORT).show()
     }
 
-    /** "Channel number" in the list, for remotes without number keys (the Mi remote has none). */
+    /**
+     * "Channel number" in the list (the Mi remote has no number keys): type a number or part of a name.
+     * Matches show live below the box; OK on one plays it, Go plays the first match.
+     */
     override fun onNumberEntry() {
-        val input = android.widget.EditText(this).apply {
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            hint = "1 – ${all.maxOfOrNull { it.number } ?: 0}"
-            setSingleLine(true)
-            textSize = 26f
-            gravity = Gravity.CENTER
-            setOnEditorActionListener { _, _, _ -> false }
+        var matches: List<Channel> = all
+        fun filter(q: String): List<Channel> {
+            val t = q.trim()
+            if (t.isEmpty()) return all
+            val n = t.toIntOrNull()
+            return if (n != null) all.filter { it.number.toString().startsWith(t) }.sortedBy { it.number }
+            else all.filter { it.name.contains(t, ignoreCase = true) }
+                .sortedWith(compareBy({ !it.name.startsWith(t, ignoreCase = true) }, { it.number }))
         }
-        val box = FrameLayout(this).apply { setPadding(dp(24), dp(8), dp(24), 0); addView(input) }
+        val input = android.widget.EditText(this).apply {
+            hint = "Number or name, e.g. 77 or Somoy"
+            setSingleLine(true)
+            textSize = 22f
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
+        }
+        val adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, all.map { "${it.number}   ${it.name}" }.toMutableList())
+        val listView = android.widget.ListView(this).apply { this.adapter = adapter }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), 0)
+            addView(input, lp(MATCH, WRAP))
+            addView(listView, lp(MATCH, dp(280)).apply { topMargin = dp(8) })
+        }
         val d = dialog().setTitle("Go to channel").setView(box)
-            .setPositiveButton("Go") { _, _ -> input.text.toString().toIntOrNull()?.let { goToNumber(it) } }
+            .setPositiveButton("Go") { _, _ ->
+                val t = input.text.toString().trim()
+                val exact = t.toIntOrNull()?.let { n -> all.firstOrNull { it.number == n } }
+                when {
+                    exact != null -> goToNumber(exact.number)
+                    t.toIntOrNull() != null -> goToNumber(t.toInt())
+                    matches.isNotEmpty() -> pickFromSearch(matches.first())
+                    else -> Toast.makeText(this, "No channel matches “$t”", Toast.LENGTH_SHORT).show()
+                }
+            }
             .setNegativeButton("Cancel", null)
             .create()
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) {
+                matches = filter(s?.toString().orEmpty())
+                adapter.clear(); adapter.addAll(matches.map { "${it.number}   ${it.name}" }); adapter.notifyDataSetChanged()
+            }
+        })
+        input.setOnEditorActionListener { _, _, _ -> d.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.performClick(); true }
+        listView.setOnItemClickListener { _, _, pos, _ -> matches.getOrNull(pos)?.let { d.dismiss(); pickFromSearch(it) } }
         d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         d.show()
         input.requestFocus()
+    }
+
+    private fun pickFromSearch(ch: Channel) {
+        overlay.hide()
+        listKey = "all"; prefs.lastList = listKey
+        playChannel(ch)
     }
 
     private fun goToNumber(n: Int) {

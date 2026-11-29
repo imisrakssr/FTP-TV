@@ -236,7 +236,7 @@ class OverlayPanel(context: Context, private val host: Host) : FrameLayout(conte
         }
     }
 
-    private fun entries() = listOf(Lists.Entry(NUMBER_KEY, "🔢  Channel number")) + Lists.entries(app.prefs.favorites.value)
+    private fun entries() = listOf(Lists.Entry(NUMBER_KEY, "🔍  Find channel (number or name)")) + Lists.entries(app.prefs.favorites.value)
 
     /** Never touch a list while it is laying itself out (holding ▼ fast-scrolls); try again a frame later. */
     private fun safely(block: () -> Unit) {

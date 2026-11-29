@@ -36,9 +36,9 @@ object ServerTools {
     /** Searchable list of every channel: type to filter (optional), ▲▼ + OK to pick. */
     private fun pickChannel(act: Activity, ref: StreamRef, from: Channel, onDone: () -> Unit) {
         val repo = FtpTvApp.instance.repo
-        val numbers = repo.channels.value.associate { it.id to it.number }
-        val all = repo.infos().withIndex().filter { it.value.id != from.id }
-            .map { (i, info) -> info.id to "${numbers[info.id] ?: (i + 1)}   ${info.name}   · ${info.categories.joinToString { it.label }}" }
+        val numbers = repo.numbers()
+        val all = repo.infos().filter { it.id != from.id }
+            .map { info -> info.id to "${numbers[info.id] ?: ""}   ${info.name}   · ${info.categories.joinToString { it.label }}" }
         var shown = all
 
         val search = EditText(act).apply {
