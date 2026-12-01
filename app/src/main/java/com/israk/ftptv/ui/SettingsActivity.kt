@@ -43,7 +43,7 @@ class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isTv = FtpTvApp.isTv(this)
-        if (isTv) immersive() else hideStatusBar()
+        if (isTv) immersive()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(C.BG)
@@ -55,6 +55,9 @@ class SettingsActivity : ComponentActivity() {
         rv.adapter = adapter
         root.addView(rv, lp(MATCH, 0, 1f))
         setContentView(root)
+        if (!isTv) edgeToEdge { top, bottom, left, right ->
+            root.setPadding(dp(16) + left, dp(12) + top, dp(16) + right, bottom)
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -137,7 +140,7 @@ class SettingsActivity : ComponentActivity() {
             }) else null)
         }
         rows += Row.Item("Refresh channel list", if (app.repo.loading.value) "Working…" else "${app.repo.channels.value.size} channels", { app.repo.refresh(); render() })
-        rows += Row.Item("Add M3U playlist…", "Scan a QR code with your phone", { addM3u() })
+        rows += Row.Item("Add M3U playlist…", if (isTv) "Scan a QR code with your phone" else "Paste a link", { addM3u() })
         val moves = prefs.streamMoves().size
         val made = prefs.userChannels().size
         rows += Row.Item("My channel edits", if (moves + made == 0) "None — hold OK on a server to move it" else "$moves moved · $made new — OK to undo all", {
@@ -188,6 +191,7 @@ class SettingsActivity : ComponentActivity() {
 
     /** Shows a QR code: scan it with a phone, paste the link there, and it lands here. Typing stays possible. */
     private fun addM3u() {
+        if (!isTv) { typeM3u(); return } // a phone can paste the link straight in; the QR code is for the TV
         val server = PasteServer { name, url ->
             runOnUiThread {
                 prefs.addM3u(name.ifBlank { url.substringAfter("://").substringBefore('/') }, url)
@@ -219,7 +223,10 @@ class SettingsActivity : ComponentActivity() {
     private var qrDialog: android.app.AlertDialog? = null
 
     private fun typeM3u() {
-        ask("Playlist link (M3U / M3U8)", "http://", "http://server/playlist.m3u") { url ->
+        val clip = runCatching {
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+        }.getOrNull()?.takeIf { it.startsWith("http") }
+        ask("Playlist link (M3U / M3U8)", clip ?: "http://", "http://server/playlist.m3u") { url ->
             if (!url.startsWith("http")) { Toast.makeText(this, "Enter a http:// or https:// link", Toast.LENGTH_SHORT).show(); return@ask }
             ask("Name for this server", url.substringAfter("://").substringBefore('/')) { name ->
                 prefs.addM3u(name.ifBlank { "My playlist" }, url)

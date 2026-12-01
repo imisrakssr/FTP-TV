@@ -57,7 +57,6 @@ class PhoneHomeActivity : ComponentActivity() {
     }
 
     private fun build() {
-        hideStatusBar()
         val root = FrameLayout(this).apply { setBackgroundColor(C.BG) }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(20), dp(14), 0) }
         root.addView(col, flp(MATCH, MATCH))
@@ -121,6 +120,13 @@ class PhoneHomeActivity : ComponentActivity() {
         }
         root.addView(nav, flp(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(22) })
         setContentView(root)
+        // transparent status bar: header starts below it, pill bar floats above the gesture / nav bar
+        edgeToEdge { top, bottom, left, right ->
+            col.setPadding(dp(14) + left, dp(12) + top, dp(14) + right, 0)
+            (nav.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(22) + bottom
+            nav.requestLayout()
+            grid.setPadding(0, 0, 0, dp(110) + bottom)
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -188,7 +194,6 @@ class PhoneHomeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        hideStatusBar()
         renderAll()
     }
 }

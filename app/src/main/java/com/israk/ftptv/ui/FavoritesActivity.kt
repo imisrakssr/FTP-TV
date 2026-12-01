@@ -62,7 +62,7 @@ class FavoritesActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         isTv = FtpTvApp.isTv(this)
-        if (isTv) immersive() else hideStatusBar()
+        if (isTv) immersive()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -117,6 +117,9 @@ class FavoritesActivity : ComponentActivity() {
         chRv.adapter = chAdapter
         right.addView(chRv, lp(MATCH, 0, 1f))
         setContentView(root)
+        if (!isTv) edgeToEdge { top, bottom, left, right ->
+            root.setPadding(dp(16) + left, dp(12) + top, dp(16) + right, bottom)
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {

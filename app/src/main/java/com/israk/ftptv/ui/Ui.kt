@@ -133,6 +133,33 @@ fun Activity.hideStatusBar() {
     }
 }
 
+/**
+ * Phone screens: draw behind a transparent status bar (light icons on our dark background) and hand the bar
+ * sizes to [apply], so headers get padded below the status bar / notch and bottom bars sit above the gesture bar.
+ */
+fun Activity.edgeToEdge(apply: (top: Int, bottom: Int, left: Int, right: Int) -> Unit) {
+    runCatching {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION") run {
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            show(WindowInsetsCompat.Type.statusBars())
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        val content = window.decorView.findViewById<View>(android.R.id.content)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(content) { _, insets ->
+            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            apply(b.top, b.bottom, b.left, b.right)
+            insets
+        }
+        androidx.core.view.ViewCompat.requestApplyInsets(content)
+    }
+}
+
 fun Context.dialog(): AlertDialog.Builder = AlertDialog.Builder(this, R.style.Theme_FtpTv_Dialog)
 
 fun Context.ask(title: String, initial: String = "", hint: String = "", onOk: (String) -> Unit) {
