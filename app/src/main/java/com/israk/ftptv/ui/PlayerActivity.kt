@@ -40,6 +40,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * The TV itself: full-screen live video, always playing.
@@ -250,6 +251,17 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
         bannerSub = label("", 15f, C.DIM).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         col.addView(bannerName); col.addView(bannerSub, lp(WRAP, WRAP).apply { topMargin = dp(6) })
         addView(col, lp(0, WRAP, 1f))
+        if (!isTv) {
+            // phone: tap the screen to show this banner, then ⏮ / ⏭ to change channel
+            fun nav(text: String, dir: Int) = label(text, 26f, Color.WHITE).apply {
+                gravity = Gravity.CENTER
+                background = rounded(0x33FFFFFF, dpf(28f))
+                isClickable = true
+                setOnClickListener { zap(dir) }
+            }
+            addView(nav("⏮", -1), lp(dp(56), dp(56)).apply { leftMargin = dp(12) })
+            addView(nav("⏭", +1), lp(dp(56), dp(56)).apply { leftMargin = dp(10) })
+        }
     }
 
     private val hideBanner = Runnable { banner.animate().alpha(0f).setDuration(200).withEndAction { banner.visibility = View.GONE }.start() }
@@ -448,27 +460,82 @@ class PlayerActivity : ComponentActivity(), OverlayPanel.Host {
 
     // ── phone: tap = list, swipe up/down = channel, swipe left/right = volume ──
 
+    // ── phone gestures (TV never calls this): tap = banner, hold = channel list,
+    //    swipe up/down on the right = volume, on the left = brightness ──
+
+    private var brightness = -1f
+
     private fun setupTouch(root: FrameLayout) {
-        var acc = 0f
-        val step = dpf(36f)
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var mode = 0 // 0 undecided, 1 volume, 2 brightness
+        var startVol = 0f
+        var startBright = 0.5f
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean { acc = 0f; return true }
-            override fun onSingleTapUp(e: MotionEvent): Boolean { if (overlay.isOpen) overlay.hide() else openOverlay(); return true }
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (abs(vy) > abs(vx) && abs(vy) > 900) { zap(if (vy < 0) +1 else -1); return true }
-                return false
-            }
-            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-                if (abs(dx) > abs(dy)) {
-                    acc -= dx
-                    while (acc > step) { changeVolume(+1); acc -= step }
-                    while (acc < -step) { changeVolume(-1); acc += step }
-                }
+            override fun onDown(e: MotionEvent): Boolean { mode = 0; return true }
+
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                if (overlay.isOpen) { overlay.hide(); return true }
+                if (banner.visibility == View.VISIBLE) hideBanner.run()
+                else current?.let { showBanner(it, Lists.label(listKey, prefs.favorites.value), 5000) }
                 return true
             }
-            override fun onLongPress(e: MotionEvent) { current?.let { onFavMenu(it) } }
+
+            override fun onLongPress(e: MotionEvent) {
+                if (mode == 0 && !overlay.isOpen) openOverlay()
+            }
+
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+                if (e1 == null || overlay.isOpen) return false
+                val totalY = e1.y - e2.y // up = positive
+                if (mode == 0) {
+                    if (abs(totalY) < slop || abs(totalY) < abs(e2.x - e1.x)) return false
+                    mode = if (e1.x > root.width / 2f) 1 else 2
+                    startVol = currentVolumeFraction()
+                    startBright = currentBrightness()
+                }
+                // a swipe over 60% of the screen height goes from 0 to full
+                val delta = totalY / (root.height * 0.6f)
+                if (mode == 1) setVolumeFraction(startVol + delta) else setBrightness(startBright + delta)
+                return true
+            }
         })
         root.setOnTouchListener { _, ev -> gd.onTouchEvent(ev) }
+    }
+
+    private fun currentVolumeFraction(): Float =
+        if (fixedVolume) (if (softMuted) 0f else softVolume)
+        else audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+    private fun setVolumeFraction(f: Float) {
+        val v = f.coerceIn(0f, 1f)
+        if (fixedVolume) {
+            softMuted = false; softVolume = v; engine.player.volume = v
+        } else {
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val target = (v * max).roundToInt()
+            if (target != audio.getStreamVolume(AudioManager.STREAM_MUSIC) || isMuted()) {
+                if (isMuted() && target > 0) audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            }
+        }
+        showVolume()
+    }
+
+    private fun currentBrightness(): Float {
+        if (brightness >= 0f) return brightness
+        val sys = runCatching { android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) }.getOrDefault(128)
+        return (sys / 255f).coerceIn(0.01f, 1f)
+    }
+
+    private fun setBrightness(f: Float) {
+        brightness = f.coerceIn(0.01f, 1f)
+        window.attributes = window.attributes.apply { screenBrightness = brightness } // this screen only, not the phone setting
+        val bars = 12
+        val filled = (brightness * bars).roundToInt()
+        volumeHud.text = "☀  " + "▮".repeat(filled) + "▯".repeat(bars - filled) + "  ${(brightness * 100).roundToInt()}%"
+        volumeHud.visibility = View.VISIBLE
+        ui.removeCallbacks(hideVolume)
+        ui.postDelayed(hideVolume, 1500)
     }
 
     // ── OverlayPanel.Host ──
