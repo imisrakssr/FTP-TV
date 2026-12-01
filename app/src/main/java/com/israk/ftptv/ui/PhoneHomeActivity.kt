@@ -25,7 +25,7 @@ import com.israk.ftptv.data.Lists
 import com.israk.ftptv.data.Updater
 import kotlinx.coroutines.launch
 
-/** Phone home: category chips + channel grid, floating pill tab bar, no status bar. */
+/** Phone home: ☰ categories drawer + channel grid, floating pill tab bar, transparent status bar. */
 class PhoneHomeActivity : ComponentActivity() {
 
     private val app = FtpTvApp.instance
@@ -34,6 +34,12 @@ class PhoneHomeActivity : ComponentActivity() {
     private var key = "all"
 
     private lateinit var chips: RecyclerView
+    private lateinit var title: TextView
+    private lateinit var drawer: FrameLayout
+    private lateinit var drawerPanel: LinearLayout
+    private val drawerBack = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = closeDrawer()
+    }
     private lateinit var grid: RecyclerView
     private lateinit var empty: TextView
     private lateinit var manage: TextView
@@ -62,17 +68,28 @@ class PhoneHomeActivity : ComponentActivity() {
         root.addView(col, flp(MATCH, MATCH))
 
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(label("FTP TV", 26f, bold = true), lp(0, WRAP, 1f))
+        // ☰ opens the categories drawer; the title shows which category the grid is showing
+        top.addView(label("☰", 24f, bold = true).apply {
+            gravity = Gravity.CENTER; isClickable = true
+            background = rounded(0x1FFFFFFF, dpf(22f))
+            contentDescription = "Categories"
+            setOnClickListener { openDrawer() }
+        }, lp(dp(44), dp(44)).apply { rightMargin = dp(12) })
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titles.addView(label("FTP TV", 12f, C.DIM, bold = true))
+        title = label("All channels", 22f, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        titles.addView(title, lp(WRAP, WRAP).apply { topMargin = dp(2) })
+        top.addView(titles, lp(0, WRAP, 1f))
         manage = pill("Manage") { startActivity(Intent(this, FavoritesActivity::class.java)) }.apply { visibility = View.GONE }
         top.addView(manage)
         col.addView(top, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
 
-        chips = RecyclerView(this).apply { layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false); itemAnimator = null }
+        chips = RecyclerView(this).apply { layoutManager = LinearLayoutManager(context); itemAnimator = null }
         chipAdapter = ListAdapter(
             create = {
-                label("", 14f).apply {
-                    layoutParams = RecyclerView.LayoutParams(WRAP, WRAP).apply { rightMargin = dp(8) }
-                    setPadding(dp(16), dp(9), dp(16), dp(9))
+                label("", 16f).apply {
+                    layoutParams = RecyclerView.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(4) }
+                    setPadding(dp(18), dp(14), dp(18), dp(14))
                     isClickable = true
                 }
             },
@@ -81,12 +98,17 @@ class PhoneHomeActivity : ComponentActivity() {
                 val on = e.key == key
                 v.text = if (tab == 1) e.label.removePrefix("★ ") else e.label
                 v.setTextColor(if (on) C.FOCUS_TEXT else C.TEXT)
-                v.background = rounded(if (on) Color.WHITE else 0x26FFFFFF, dpf(20f))
-                v.setOnClickListener { key = e.key; chipAdapter.notifyDataSetChanged(); renderGrid() }
+                v.background = if (on) rounded(Color.WHITE, dpf(14f)) else null
+                v.setOnClickListener {
+                    key = e.key
+                    chipAdapter.notifyDataSetChanged()
+                    renderGrid()
+                    grid.scrollToPosition(0)
+                    closeDrawer()
+                }
             },
         )
         chips.adapter = chipAdapter
-        col.addView(chips, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
 
         empty = label("", 15f, C.DIM).apply { gravity = Gravity.CENTER; visibility = View.GONE }
         col.addView(empty, lp(MATCH, WRAP).apply { topMargin = dp(40) })
@@ -119,6 +141,26 @@ class PhoneHomeActivity : ComponentActivity() {
             nav.addView(tv)
         }
         root.addView(nav, flp(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(22) })
+
+        // slide-out drawer with the categories (over everything; tap outside or Back closes it)
+        drawer = FrameLayout(this).apply {
+            visibility = View.GONE
+            setBackgroundColor(0x99000000.toInt())
+            isClickable = true
+            setOnClickListener { closeDrawer() }
+        }
+        drawerPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF121218.toInt())
+            setPadding(dp(14), dp(20), dp(14), dp(12))
+            isClickable = true // taps inside don't close it
+            elevation = dpf(16f)
+        }
+        drawerPanel.addView(label("Categories", 20f, bold = true), lp(MATCH, WRAP).apply { leftMargin = dp(6); bottomMargin = dp(14) })
+        drawerPanel.addView(chips, lp(MATCH, 0, 1f))
+        drawer.addView(drawerPanel, flp(dp(280), MATCH, Gravity.START))
+        root.addView(drawer, flp(MATCH, MATCH))
+        onBackPressedDispatcher.addCallback(this, drawerBack)
         setContentView(root)
         // transparent status bar: header starts below it, pill bar floats above the gesture / nav bar
         edgeToEdge { top, bottom, left, right ->
@@ -126,6 +168,7 @@ class PhoneHomeActivity : ComponentActivity() {
             (nav.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(22) + bottom
             nav.requestLayout()
             grid.setPadding(0, 0, 0, dp(110) + bottom)
+            drawerPanel.setPadding(dp(14) + left, dp(20) + top, dp(14), dp(12) + bottom)
         }
 
         lifecycleScope.launch {
@@ -160,7 +203,26 @@ class PhoneHomeActivity : ComponentActivity() {
         renderGrid()
     }
 
+    private fun openDrawer() {
+        chipAdapter.notifyDataSetChanged()
+        drawer.visibility = View.VISIBLE
+        drawer.alpha = 0f
+        drawer.animate().alpha(1f).setDuration(180).start()
+        drawerPanel.translationX = -dpf(280f)
+        drawerPanel.animate().translationX(0f).setDuration(220).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        drawerBack.isEnabled = true
+        chips.scrollToPosition(chipAdapter.items.indexOfFirst { it.key == key }.coerceAtLeast(0))
+    }
+
+    private fun closeDrawer() {
+        drawerBack.isEnabled = false
+        drawerPanel.animate().translationX(-dpf(280f)).setDuration(180).start()
+        drawer.animate().alpha(0f).setDuration(180).withEndAction { drawer.visibility = View.GONE }.start()
+    }
+
     private fun renderGrid() {
+        title.text = chipAdapter.items.firstOrNull { it.key == key }?.label?.let { if (tab == 1) it.removePrefix("★ ") else it }
+            ?: if (tab == 1) "Favorites" else "All channels"
         val list = Lists.channels(key, app.repo.channels.value, prefs.favorites.value)
         gridAdapter.submit(list)
         empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
